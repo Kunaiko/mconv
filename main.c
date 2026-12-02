@@ -1,0 +1,164 @@
+#include <stdio.h>
+#include <stdbool.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <errno.h>
+#include <sys/wait.h>
+
+typedef struct {
+    const char *input_path;
+    const char *output_path;
+    bool dry_run;
+    bool force;
+} Config;
+
+int parse_args(int argc, char **argv, Config *cfg);
+int check_input_file(const Config *cfg);
+static int run_ffmpeg(const Config *cfg);
+void print_help(void);
+
+int main(int argc, char **argv)
+{
+    Config cfg = {0};
+
+    int status = parse_args(argc, argv, &cfg);
+
+    if(status == 0)
+    {
+        if(check_input_file(&cfg)) return 1;
+        if (cfg.dry_run)
+        {
+            printf("ffmpeg");
+            if (cfg.force)
+            {
+                printf(" -y");
+            }
+            printf(" -i %s %s\n", cfg.input_path, cfg.output_path);
+            return 0;
+        }
+        if(!cfg.force && access(cfg.output_path, F_OK) == 0)
+        {
+            fprintf(stderr, "error: output '%s' already exists (use -f to overwrite it)\n", cfg.output_path);
+            return 1;
+        }
+        return run_ffmpeg(&cfg);
+    }
+    if(status == 1) return 0;
+    else if(status == 2) return 1;
+
+    printf("Something Went Wrong\n");
+    return 1;
+}
+
+/**
+ * parse_args - Parse CLI flags and positional paths into Config
+ * @argc: Argument count from main
+ * @argv: Argument vector from main
+ * @cfg: Destination Config struct to populate
+ *
+ * returns 0 on sucess, 1 if help was shown, or 2 on invalid usage
+ */
+int parse_args(int argc, char **argv, Config *cfg)
+{
+    int opt = 0;
+
+    while((opt = getopt(argc, argv, "nfh")) != -1)
+    {
+        switch(opt)
+        {
+            case 'h':
+                print_help();
+                return 1;
+            case 'n':
+                cfg->dry_run = true;
+                break;
+            case 'f':
+                cfg->force = true;
+                break;
+            default:
+                fprintf(stderr, "usage: %s [-nfh] path_input path_output\n", argv[0]);
+                return 2;
+        }
+    }
+
+    if((argc - optind) != 2)
+    {
+        fprintf(stderr, "usage: %s [-nfh] path_input path_output\n", argv[0]);
+        return 2;
+    }
+
+    cfg->input_path = argv[optind];
+    cfg->output_path = argv[optind + 1];
+    return 0;
+}
+
+/**
+ * check_input_file - Verify that the input file exists and can be read
+ * @cfg: Configuration struct holding input_path
+ *
+ * Returns 0 if the file opens for reading, or 1 on error
+ */
+int check_input_file(const Config *cfg)
+{
+    FILE *fp = fopen(cfg->input_path, "rb");
+
+    if(!fp)
+    {
+        fprintf(stderr, "error: cannot open input '%s': %s\n", cfg->input_path, strerror(errno));
+        return 1;
+    }
+
+    fclose(fp);
+    return 0;
+}
+
+/**
+ * run_ffmpeg - Spawn a child process to run ffmpeg with configured flags
+ * @cfg: Configuration struct holding input/output paths and flags
+ *
+ * Returns 0 on success, the ffmpeg exit code if it exits normally,
+ * or 1 on fork/waitpid error, signal termination, or 127 if exec fails.
+ */
+static int run_ffmpeg(const Config *cfg)
+{
+    pid_t pid_son = fork();
+
+    if(pid_son == 0)
+    {
+        const char *argv[7];
+        int i = 0;
+
+        argv[i++] = "ffmpeg";
+        if (cfg->force) argv[i++] = "-y";
+        argv[i++] = "-i";
+        argv[i++] = cfg->input_path;
+        argv[i++] = cfg->output_path;
+        argv[i] = NULL;
+        execvp("ffmpeg", (char *const *)argv);
+        perror("ffmpeg");
+        _exit(127);
+    } 
+    else if(pid_son < 0)
+    {
+        perror("fork");
+        return 1;
+    }
+
+    int status = 0;
+    if(waitpid(pid_son, &status, 0) < 0)
+    {
+        perror("waitpid");
+        return 1;
+    }
+    if(WIFEXITED(status)) return WEXITSTATUS(status);
+    else return 1;
+}
+
+/** 
+ * print_help - Print usage & help message
+ */
+void print_help(void)
+{
+    printf("Help\n");
+}
