@@ -79,35 +79,35 @@ int main(int argc, char **argv)
  */
 int parse_args(int argc, char **argv, Config *cfg)
 {
-    int opt = 0;
-
-    while((opt = getopt(argc, argv, "nfh")) != -1)
+    for(int i = 1; i < argc; i++)
     {
-        switch(opt)
+        if(strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0)
         {
-            case 'h':
-                print_help();
-                return 1;
-            case 'n':
-                cfg->dry_run = true;
-                break;
-            case 'f':
-                cfg->force = true;
-                break;
-            default:
-                fprintf(stderr, "usage: %s [-nfh] path_input path_output\n", argv[0]);
-                return 2;
+            print_help();
+            return 1;
+        }
+        else if(strcmp(argv[i], "-f") == 0|| strcmp(argv[i], "--force") == 0)   cfg->force = true;
+        else if(strcmp(argv[i], "-n") == 0 || strcmp(argv[i], "--dry_run") == 0)    cfg->dry_run = true;
+        else if(argv[i][0] == '-')
+        {
+            fprintf(stderr, "mconv: unknown option '%s'\n", argv[i]);
+            fprintf(stderr, "Try 'mconv --help' for more information.\n");
+            return 2;
+        }
+        else if(cfg->input_path == NULL)    cfg->input_path = argv[i];
+        else if(cfg->output_path == NULL)   cfg->output_path = argv[i];
+        else 
+        {
+            fprintf(stderr, "mconv: unexpected extra argument '%s'\n", argv[i]);
+            return 2;
         }
     }
 
-    if((argc - optind) != 2)
+    if(cfg->input_path == NULL || cfg->output_path == NULL)
     {
-        fprintf(stderr, "usage: %s [-nfh] path_input path_output\n", argv[0]);
+        fprintf(stderr, "mconv: missing input or output path\n");
         return 2;
     }
-
-    cfg->input_path = argv[optind];
-    cfg->output_path = argv[optind + 1];
     return 0;
 }
 
