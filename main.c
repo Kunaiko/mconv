@@ -178,5 +178,18 @@ static int run_ffmpeg(const Config *cfg)
  */
 void print_help(void)
 {
-    printf("Help\n");
+    printf(
+            "mconv - command-line wrapper around ffmpeg for media conversion.\n"
+            "\n"
+            "Usage:\n"
+            "mconv [options] <path_input> <path_output>\n"
+            "\n"
+            "Options:\n"
+            "  \033[1m-n\033[0m\n     Dry run (show command without running ffmpeg)\n"
+            "  \033[1m-f\033[0m\n     Force overwrite if output exists\n"
+            "\n"
+            "Examples:\n"
+            "   mconv song.mp3 song.wav\n"
+            "   mconv video.mp4 video.mkv\n"
+            );
 }
