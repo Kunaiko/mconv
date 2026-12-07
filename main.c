@@ -29,6 +29,8 @@ typedef struct {
     const char *output_path;
     bool dry_run;
     bool force;
+    bool single_audio;
+    bool copy;
 } Config;
 
 int parse_args(int argc, char **argv, Config *cfg);
@@ -45,8 +47,8 @@ int main(int argc, char **argv)
 
     if(status == 0)
     {
-        if(check_input_file(&cfg)) return 1;
-        if(cfg.dry_run) return print_dry_run(&cfg);
+        if(check_input_file(&cfg))  return 1;
+        if(cfg.dry_run)             return print_dry_run(&cfg);
         if(!cfg.force && access(cfg.output_path, F_OK) == 0)
         {
             fprintf(stderr, "error: output '%s' already exists (use -f to overwrite it)\n", cfg.output_path);
@@ -70,9 +72,11 @@ int parse_args(int argc, char **argv, Config *cfg)
 {
     for(int i = 1; i < argc; i++)
     {
-        if(strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) return print_help();
-        else if(strcmp(argv[i], "-f") == 0|| strcmp(argv[i], "--force") == 0)   cfg->force = true;
-        else if(strcmp(argv[i], "-n") == 0 || strcmp(argv[i], "--dry-run") == 0)    cfg->dry_run = true;
+        if(strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0)                return print_help();
+        else if(strcmp(argv[i], "-f") == 0 || strcmp(argv[i], "--force") == 0)          cfg->force = true;
+        else if(strcmp(argv[i], "-n") == 0 || strcmp(argv[i], "--dry-run") == 0)        cfg->dry_run = true;
+        else if(strcmp(argv[i], "-s") == 0 || strcmp(argv[i], "--single-audio") == 0)   cfg->single_audio = true;
+        else if(strcmp(argv[i], "-c") == 0 || strcmp(argv[i], "--copy") == 0)           cfg->copy = true;
         else if(argv[i][0] == '-')
         {
             fprintf(stderr, "mconv: unknown option '%s'\n", argv[i]);
@@ -129,13 +133,23 @@ static int run_ffmpeg(const Config *cfg)
 
     if(pid_son == 0)
     {
-        const char *argv[7];
+        const char *argv[10];
         int i = 0;
 
         argv[i++] = "ffmpeg";
-        if (cfg->force) argv[i++] = "-y";
+        if(cfg->force) argv[i++] = "-y";
         argv[i++] = "-i";
         argv[i++] = cfg->input_path;
+        if(!cfg->single_audio)
+        {
+            argv[i++] = "-map";
+            argv[i++] = "0:a";
+        }
+        if(cfg->copy)
+        {
+            argv[i++] = "-c";
+            argv[i++] = "copy";
+        }
         argv[i++] = cfg->output_path;
         argv[i] = NULL;
         execvp("ffmpeg", (char *const *)argv);
@@ -167,7 +181,9 @@ static int run_ffmpeg(const Config *cfg)
 static int print_dry_run(const Config *cfg)
 {
     printf("ffmpeg");
-    if (cfg->force) printf(" -y");
+    if(cfg->force)          printf(" -y");
+    if(!cfg->single_audio)  printf(" -map 0:a");
+    if(cfg->copy)           printf(" -c copy");
     printf(" -i %s %s\n", cfg->input_path, cfg->output_path);
 
     return 0;
@@ -188,6 +204,8 @@ static int print_help(void)
             "  \033[1m-h, --help\033[0m\n     Show this help message and exit\n"
             "  \033[1m-n, --dry-run\033[0m\n     Dry run (show command without running ffmpeg)\n"
             "  \033[1m-f, --force\033[0m\n     Force overwrite if output exists\n"
+            "  \033[1m-s, --single-audio\033[0m\n     Keep only the first audio track (default: keep all)\n"
+            "  \033[1m-c, --copy\033[0m\n     Copy streams without re-encoding\n"
             "\n"
             "Examples:\n"
             "   mconv song.mp3 song.wav\n"
