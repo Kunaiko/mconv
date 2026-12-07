@@ -23,10 +23,13 @@ mconv [OPTIONS] <input> <output>
 
 ### Options
 
-| Flag | Description |
-| :--- | :--- |
-| `-h`, `--help` | Show help and exit |
-| `-n` | Print the `ffmpeg` command without running it |
+| Flag                      | Description |
+| :---                      | :--- |
+| `-h`, `--help`            | Show help and exit |
+| `-n`, `--dry-run`         | Print the `ffmpeg` command without running it |
+| `-f`, `--force`           | Force overwrite if output exists |
+| `-s`, `--single-audio`    | Keep only the first audio track (default: keep all) |
+| `-c`, `--copy`            | Copy streams without re-encoding |
 
 ### Examples
 
@@ -39,4 +42,3 @@ mconv -n input.webm output.mp4
 ## License
 
 GNU GPLv3. See [LICENSE](LICENSE) for full terms.
-
