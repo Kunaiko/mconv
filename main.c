@@ -34,7 +34,8 @@ typedef struct {
 int parse_args(int argc, char **argv, Config *cfg);
 int check_input_file(const Config *cfg);
 static int run_ffmpeg(const Config *cfg);
-void print_help(void);
+static int print_dry_run(const Config *cfg);
+static int print_help(void);
 
 int main(int argc, char **argv)
 {
@@ -45,16 +46,7 @@ int main(int argc, char **argv)
     if(status == 0)
     {
         if(check_input_file(&cfg)) return 1;
-        if (cfg.dry_run)
-        {
-            printf("ffmpeg");
-            if (cfg.force)
-            {
-                printf(" -y");
-            }
-            printf(" -i %s %s\n", cfg.input_path, cfg.output_path);
-            return 0;
-        }
+        if(cfg.dry_run) return print_dry_run(&cfg);
         if(!cfg.force && access(cfg.output_path, F_OK) == 0)
         {
             fprintf(stderr, "error: output '%s' already exists (use -f to overwrite it)\n", cfg.output_path);
@@ -63,10 +55,7 @@ int main(int argc, char **argv)
         return run_ffmpeg(&cfg);
     }
     if(status == 1) return 0;
-    else if(status == 2) return 1;
-
-    printf("Something Went Wrong\n");
-    return 1;
+    else return 1;
 }
 
 /**
@@ -81,13 +70,9 @@ int parse_args(int argc, char **argv, Config *cfg)
 {
     for(int i = 1; i < argc; i++)
     {
-        if(strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0)
-        {
-            print_help();
-            return 1;
-        }
+        if(strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) return print_help();
         else if(strcmp(argv[i], "-f") == 0|| strcmp(argv[i], "--force") == 0)   cfg->force = true;
-        else if(strcmp(argv[i], "-n") == 0 || strcmp(argv[i], "--dry_run") == 0)    cfg->dry_run = true;
+        else if(strcmp(argv[i], "-n") == 0 || strcmp(argv[i], "--dry-run") == 0)    cfg->dry_run = true;
         else if(argv[i][0] == '-')
         {
             fprintf(stderr, "mconv: unknown option '%s'\n", argv[i]);
@@ -173,10 +158,25 @@ static int run_ffmpeg(const Config *cfg)
     else return 1;
 }
 
+/**
+ * print_dry_run - Print command to ffmpeg
+ * @cfg: Configuration struct holding input/output paths and flags
+ *
+ * returns 0 on success
+ */
+static int print_dry_run(const Config *cfg)
+{
+    printf("ffmpeg");
+    if (cfg->force) printf(" -y");
+    printf(" -i %s %s\n", cfg->input_path, cfg->output_path);
+
+    return 0;
+}
+
 /** 
  * print_help - Print usage & help message
  */
-void print_help(void)
+static int print_help(void)
 {
     printf(
             "mconv - command-line wrapper around ffmpeg for media conversion.\n"
@@ -186,11 +186,12 @@ void print_help(void)
             "\n"
             "Options:\n"
             "  \033[1m-h, --help\033[0m\n     Show this help message and exit\n"
-            "  \033[1m-n, --dry_run\033[0m\n     Dry run (show command without running ffmpeg)\n"
+            "  \033[1m-n, --dry-run\033[0m\n     Dry run (show command without running ffmpeg)\n"
             "  \033[1m-f, --force\033[0m\n     Force overwrite if output exists\n"
             "\n"
             "Examples:\n"
             "   mconv song.mp3 song.wav\n"
             "   mconv video.mp4 video.mkv\n"
-            );
+          );
+    return 1;
 }
