@@ -16,6 +16,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <stddef.h>
 #include <stdio.h>
 #include <stdbool.h>
 #include <stdlib.h>
@@ -27,14 +28,19 @@
 typedef struct {
     const char *input_path;
     const char *output_path;
+    const char *video_codec;
+    const char *audio_codec;
     bool dry_run;
     bool force;
     bool single_audio;
     bool copy;
 } Config;
 
+static int is_option_like(const char *s);
 int parse_args(int argc, char **argv, Config *cfg);
 int check_input_file(const Config *cfg);
+static int push_arg(const char **argv, size_t max_argc, size_t *i, const char *arg);
+static int build_ffmpeg_argv(const char **argv, size_t max_argc, const Config *cfg);
 static int run_ffmpeg(const Config *cfg);
 static int print_dry_run(const Config *cfg);
 static int print_help(void);
@@ -61,12 +67,24 @@ int main(int argc, char **argv)
 }
 
 /**
+ * is_option_like - Check whether a token looks like a CLI option flag
+ * @s: Candidate argument string
+ *
+ * Returns non-zero if @s is non-NULL and starts with '-' followed by at
+ * least one character, or 0 otherwise.
+ */
+static int is_option_like(const char *s)
+{
+    return s != NULL && s[0] == '-' && s[1] != '\0';
+}
+
+/**
  * parse_args - Parse CLI flags and positional paths into Config
  * @argc: Argument count from main
  * @argv: Argument vector from main
  * @cfg: Destination Config struct to populate
  *
- * returns 0 on sucess, 1 if help was shown, or 2 on invalid usage
+ * returns 0 on sucess, 1 if help was shown, or -1 on invalid usage
  */
 int parse_args(int argc, char **argv, Config *cfg)
 {
@@ -77,25 +95,53 @@ int parse_args(int argc, char **argv, Config *cfg)
         else if(strcmp(argv[i], "-n") == 0 || strcmp(argv[i], "--dry-run") == 0)        cfg->dry_run = true;
         else if(strcmp(argv[i], "-s") == 0 || strcmp(argv[i], "--single-audio") == 0)   cfg->single_audio = true;
         else if(strcmp(argv[i], "-c") == 0 || strcmp(argv[i], "--copy") == 0)           cfg->copy = true;
+        else if(strcmp(argv[i], "-v") == 0 || strcmp(argv[i], "--video_codec") == 0)
+        {
+            if(i + 1 >= argc)
+            {
+                fprintf(stderr, "Error, %s requires an argument\n", argv[i]);
+                return -1;
+            }
+            if(is_option_like(argv[i + 1]))
+            {
+                fprintf(stderr, "Error, %s missing value (got '%s')\n", argv[i], argv[i + 1]);
+                return -1;
+            }
+            cfg->video_codec = argv[++i];
+        }
+        else if(strcmp(argv[i], "-a") == 0 || strcmp(argv[i], "--audio_codec") == 0)
+        {
+            if(i + 1 >= argc)
+            {
+                fprintf(stderr, "Error, %s requires an argument\n", argv[i]);
+                return -1;
+            }
+            if(is_option_like(argv[i + 1]))
+            {
+                fprintf(stderr, "Error, %s missing value (got '%s')\n", argv[i], argv[i + 1]);
+                return -1;
+            }
+            cfg->audio_codec = argv[++i];
+        }
         else if(argv[i][0] == '-')
         {
             fprintf(stderr, "mconv: unknown option '%s'\n", argv[i]);
             fprintf(stderr, "Try 'mconv --help' for more information.\n");
-            return 2;
+            return -1;
         }
         else if(cfg->input_path == NULL)    cfg->input_path = argv[i];
         else if(cfg->output_path == NULL)   cfg->output_path = argv[i];
         else 
         {
             fprintf(stderr, "mconv: unexpected extra argument '%s'\n", argv[i]);
-            return 2;
+            return -1;
         }
     }
 
     if(cfg->input_path == NULL || cfg->output_path == NULL)
     {
         fprintf(stderr, "mconv: missing input or output path\n");
-        return 2;
+        return -1;
     }
     return 0;
 }
@@ -104,7 +150,7 @@ int parse_args(int argc, char **argv, Config *cfg)
  * check_input_file - Verify that the input file exists and can be read
  * @cfg: Configuration struct holding input_path
  *
- * Returns 0 if the file opens for reading, or 1 on error
+ * Returns 0 if the file opens for reading, or -1 on error
  */
 int check_input_file(const Config *cfg)
 {
@@ -113,10 +159,77 @@ int check_input_file(const Config *cfg)
     if(!fp)
     {
         fprintf(stderr, "error: cannot open input '%s': %s\n", cfg->input_path, strerror(errno));
-        return 1;
+        return -1;
     }
 
     fclose(fp);
+    return 0;
+}
+
+/**
+ * push_arg - Append an argument to argv if room remains for it and trailing NULL
+ * @argv: Argument array being populated
+ * @max_argc: Total capacity of @argv in elements
+ * @i: In/out current write index into @argv
+ * @arg: Argument string pointer to append
+ *
+ * Returns 0 on success, or -1 if @argv lacks space for @arg plus NULL.
+ */
+static int push_arg(const char **argv, size_t max_argc, size_t *i, const char *arg)
+{
+    if(*i + 2 > max_argc) return -1;
+
+    argv[*i] = arg;
+    (*i)++;
+    return 0;
+}
+
+/**
+ * build_ffmpeg_argv - Populate the NULL-terminated argument vector for ffmpeg
+ * @argv: Output array of argument strings to fill
+ * @max_argc: Maximum number of elements @argv can hold (including trailing NULL)
+ * @cfg: Configuration struct holding input/output paths and flags
+ *
+ * Returns 0 on success, or -1 if arguments are invalid or @argv is too small.
+ */
+static int build_ffmpeg_argv(const char **argv, size_t max_argc, const Config *cfg)
+{
+    size_t i = 0;
+
+    if(argv == NULL || cfg == NULL || max_argc < 2) return -1;
+
+    if(push_arg(argv, max_argc, &i, "ffmpeg") != 0) return -1;
+    if(cfg->force && push_arg(argv, max_argc, &i, "-y") != 0) return -1;
+    if(push_arg(argv, max_argc, &i, "-i") != 0) return -1;
+    if(push_arg(argv, max_argc, &i, cfg->input_path) != 0) return -1;
+    if(!cfg->single_audio)
+    {
+        if(push_arg(argv, max_argc, &i, "-map") != 0) return -1;
+        if(push_arg(argv, max_argc, &i, "0:v?") != 0) return -1;
+        if(push_arg(argv, max_argc, &i, "-map") != 0) return -1;
+        if(push_arg(argv, max_argc, &i, "0:a?") != 0) return -1;
+    }
+    if(cfg->copy)
+    {
+        if(push_arg(argv, max_argc, &i, "-c") != 0) return -1;
+        if(push_arg(argv, max_argc, &i, "copy") != 0) return -1;
+    }
+    else
+    {
+        if(cfg->video_codec != NULL)
+        {
+            if(push_arg(argv, max_argc, &i, "-c:v") != 0) return -1;
+            if(push_arg(argv, max_argc, &i, cfg->video_codec) != 0) return -1;
+        }
+        if(cfg->audio_codec != NULL)
+        {
+            if(push_arg(argv, max_argc, &i, "-c:a") != 0) return -1;
+            if(push_arg(argv, max_argc, &i, cfg->audio_codec) != 0) return -1;
+        }
+    }
+    if(push_arg(argv, max_argc, &i, cfg->output_path) != 0) return -1;
+    argv[i] = NULL;
+
     return 0;
 }
 
@@ -133,25 +246,12 @@ static int run_ffmpeg(const Config *cfg)
 
     if(pid_son == 0)
     {
-        const char *argv[10];
-        int i = 0;
-
-        argv[i++] = "ffmpeg";
-        if(cfg->force) argv[i++] = "-y";
-        argv[i++] = "-i";
-        argv[i++] = cfg->input_path;
-        if(!cfg->single_audio)
+        const char *argv[14];
+        if(build_ffmpeg_argv(argv, sizeof(argv) / sizeof(argv[0]), cfg) != 0)
         {
-            argv[i++] = "-map";
-            argv[i++] = "0:a";
+            fprintf(stderr, "error: failed to build ffmpeg arguments\n");
+            _exit(1);
         }
-        if(cfg->copy)
-        {
-            argv[i++] = "-c";
-            argv[i++] = "copy";
-        }
-        argv[i++] = cfg->output_path;
-        argv[i] = NULL;
         execvp("ffmpeg", (char *const *)argv);
         perror("ffmpeg");
         _exit(127);
@@ -180,11 +280,23 @@ static int run_ffmpeg(const Config *cfg)
  */
 static int print_dry_run(const Config *cfg)
 {
-    printf("ffmpeg");
-    if(cfg->force)          printf(" -y");
-    if(!cfg->single_audio)  printf(" -map 0:a");
-    if(cfg->copy)           printf(" -c copy");
-    printf(" -i %s %s\n", cfg->input_path, cfg->output_path);
+    const char *argv[14];
+    if(build_ffmpeg_argv(argv, sizeof(argv) / sizeof(argv[0]), cfg) != 0)
+    {
+        fprintf(stderr, "error: failed to build ffmpeg arguments\n");
+        return 1;
+    }
+
+    if(argv[0] != NULL)
+    {
+        printf("%s", argv[0]);
+        for(int i = 1; argv[i] != NULL; i++)
+        {
+            putchar(' ');
+            printf("%s", argv[i]);
+        }
+    }
+    putchar('\n');
 
     return 0;
 }
