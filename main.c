@@ -36,7 +36,9 @@ typedef struct {
     bool copy;
 } Config;
 
-static int is_option_like(const char *s);
+static bool is_option_like(const char *s);
+static bool has_option_value(int argc, char **argv, int idx);
+static int parse_opt_values(int argc, char **argv, int *idx, const char **dest);
 int parse_args(int argc, char **argv, Config *cfg);
 int check_input_file(const Config *cfg);
 static int push_arg(const char **argv, size_t max_argc, size_t *i, const char *arg);
@@ -70,12 +72,51 @@ int main(int argc, char **argv)
  * is_option_like - Check whether a token looks like a CLI option flag
  * @s: Candidate argument string
  *
- * Returns non-zero if @s is non-NULL and starts with '-' followed by at
- * least one character, or 0 otherwise.
+ * Returns true if @s is non-NULL and starts with '-' followed by at least
+ * one character, or false otherwise.
  */
-static int is_option_like(const char *s)
+static bool is_option_like(const char *s)
 {
     return s != NULL && s[0] == '-' && s[1] != '\0';
+}
+
+/**
+ * has_option_value - Check whether a non-flag argument follows an option
+ * @argc: Argument count from main
+ * @argv: Argument vector from main
+ * @idx: Index of the current option flag in @argv
+ *
+ * Returns true if a subsequent argument exists and does not look like an
+ * option flag, or false otherwise.
+ */
+static bool has_option_value(int argc, char **argv, int idx)
+{
+    return idx + 1 < argc && !is_option_like(argv[idx + 1]);
+}
+
+/**
+ * parse_opt_values - Validate and consume a value argument for an option
+ * @argc: Argument count from main
+ * @argv: Argument vector from main
+ * @idx: Pointer to current option index in @argv (advanced on success)
+ * @dest: Destination pointer updated with the parsed option value
+ *
+ * Returns 0 on success, or -1 if the argument is missing or looks like a flag.
+ */
+static int parse_opt_values(int argc, char **argv, int *idx, const char **dest)
+{
+    if(*idx + 1 >= argc)
+    {
+        fprintf(stderr, "Error, %s requires an argument\n", argv[*idx]);
+        return -1;
+    }
+    if(!has_option_value(argc, argv, *idx))
+    {
+        fprintf(stderr, "Error, %s missing value (got '%s')\n", argv[*idx], argv[*idx + 1]);
+        return -1;
+    }
+    *dest = argv[++(*idx)];
+    return 0;
 }
 
 /**
@@ -90,38 +131,22 @@ int parse_args(int argc, char **argv, Config *cfg)
 {
     for(int i = 1; i < argc; i++)
     {
-        if(strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0)                return print_help();
+        if(strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0)
+        {
+            if(print_help() != 0) return -1;
+            return 1;
+        }
         else if(strcmp(argv[i], "-f") == 0 || strcmp(argv[i], "--force") == 0)          cfg->force = true;
         else if(strcmp(argv[i], "-n") == 0 || strcmp(argv[i], "--dry-run") == 0)        cfg->dry_run = true;
         else if(strcmp(argv[i], "-s") == 0 || strcmp(argv[i], "--single-audio") == 0)   cfg->single_audio = true;
         else if(strcmp(argv[i], "-c") == 0 || strcmp(argv[i], "--copy") == 0)           cfg->copy = true;
         else if(strcmp(argv[i], "-v") == 0 || strcmp(argv[i], "--video_codec") == 0)
         {
-            if(i + 1 >= argc)
-            {
-                fprintf(stderr, "Error, %s requires an argument\n", argv[i]);
-                return -1;
-            }
-            if(is_option_like(argv[i + 1]))
-            {
-                fprintf(stderr, "Error, %s missing value (got '%s')\n", argv[i], argv[i + 1]);
-                return -1;
-            }
-            cfg->video_codec = argv[++i];
+            if(parse_opt_values(argc, argv, &i, &cfg->video_codec) != 0) return -1;
         }
         else if(strcmp(argv[i], "-a") == 0 || strcmp(argv[i], "--audio_codec") == 0)
         {
-            if(i + 1 >= argc)
-            {
-                fprintf(stderr, "Error, %s requires an argument\n", argv[i]);
-                return -1;
-            }
-            if(is_option_like(argv[i + 1]))
-            {
-                fprintf(stderr, "Error, %s missing value (got '%s')\n", argv[i], argv[i + 1]);
-                return -1;
-            }
-            cfg->audio_codec = argv[++i];
+            if(parse_opt_values(argc, argv, &i, &cfg->audio_codec) != 0) return -1;
         }
         else if(argv[i][0] == '-')
         {
@@ -303,6 +328,8 @@ static int print_dry_run(const Config *cfg)
 
 /** 
  * print_help - Print usage & help message
+ *
+ * returns 0 on success
  */
 static int print_help(void)
 {
@@ -323,5 +350,5 @@ static int print_help(void)
             "   mconv song.mp3 song.wav\n"
             "   mconv video.mp4 video.mkv\n"
           );
-    return 1;
+    return 0;
 }
