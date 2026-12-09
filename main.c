@@ -16,14 +16,14 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <errno.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdio.h>
-#include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
-#include <errno.h>
 #include <sys/wait.h>
+#include <unistd.h>
 
 typedef struct {
     const char *input_path;
@@ -35,38 +35,6 @@ typedef struct {
     bool single_audio;
     bool copy;
 } Config;
-
-static bool is_option_like(const char *s);
-static bool has_option_value(int argc, char **argv, int idx);
-static int parse_opt_values(int argc, char **argv, int *idx, const char **dest);
-int parse_args(int argc, char **argv, Config *cfg);
-int check_input_file(const Config *cfg);
-static int push_arg(const char **argv, size_t max_argc, size_t *i, const char *arg);
-static int build_ffmpeg_argv(const char **argv, size_t max_argc, const Config *cfg);
-static int run_ffmpeg(const Config *cfg);
-static int print_dry_run(const Config *cfg);
-static int print_help(void);
-
-int main(int argc, char **argv)
-{
-    Config cfg = {0};
-
-    int status = parse_args(argc, argv, &cfg);
-
-    if(status == 0)
-    {
-        if(check_input_file(&cfg))  return 1;
-        if(cfg.dry_run)             return print_dry_run(&cfg);
-        if(!cfg.force && access(cfg.output_path, F_OK) == 0)
-        {
-            fprintf(stderr, "error: output '%s' already exists (use -f to overwrite it)\n", cfg.output_path);
-            return 1;
-        }
-        return run_ffmpeg(&cfg);
-    }
-    if(status == 1) return 0;
-    else return 1;
-}
 
 /**
  * is_option_like - Check whether a token looks like a CLI option flag
@@ -105,17 +73,41 @@ static bool has_option_value(int argc, char **argv, int idx)
  */
 static int parse_opt_values(int argc, char **argv, int *idx, const char **dest)
 {
-    if(*idx + 1 >= argc)
-    {
+    if (*idx + 1 >= argc) {
         fprintf(stderr, "Error, %s requires an argument\n", argv[*idx]);
         return -1;
     }
-    if(!has_option_value(argc, argv, *idx))
-    {
+    if (!has_option_value(argc, argv, *idx)) {
         fprintf(stderr, "Error, %s missing value (got '%s')\n", argv[*idx], argv[*idx + 1]);
         return -1;
     }
     *dest = argv[++(*idx)];
+    return 0;
+}
+
+/**
+ * print_help - Print usage & help message
+ *
+ * returns 0 on success
+ */
+static int print_help(void)
+{
+    printf("mconv - command-line wrapper around ffmpeg for media conversion.\n"
+           "\n"
+           "Usage:\n"
+           "mconv [options] <path_input> <path_output>\n"
+           "\n"
+           "Options:\n"
+           "  \033[1m-h, --help\033[0m\n     Show this help message and exit\n"
+           "  \033[1m-n, --dry-run\033[0m\n     Dry run (show command without running ffmpeg)\n"
+           "  \033[1m-f, --force\033[0m\n     Force overwrite if output exists\n"
+           "  \033[1m-s, --single-audio\033[0m\n     Keep only the first audio track (default: "
+           "keep all)\n"
+           "  \033[1m-c, --copy\033[0m\n     Copy streams without re-encoding\n"
+           "\n"
+           "Examples:\n"
+           "   mconv song.mp3 song.wav\n"
+           "   mconv video.mp4 video.mkv\n");
     return 0;
 }
 
@@ -127,44 +119,45 @@ static int parse_opt_values(int argc, char **argv, int *idx, const char **dest)
  *
  * returns 0 on sucess, 1 if help was shown, or -1 on invalid usage
  */
-int parse_args(int argc, char **argv, Config *cfg)
+static int parse_args(int argc, char **argv, Config *cfg)
 {
-    for(int i = 1; i < argc; i++)
-    {
-        if(strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0)
-        {
-            if(print_help() != 0) return -1;
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
+            if (print_help() != 0) {
+                return -1;
+            }
             return 1;
-        }
-        else if(strcmp(argv[i], "-f") == 0 || strcmp(argv[i], "--force") == 0)          cfg->force = true;
-        else if(strcmp(argv[i], "-n") == 0 || strcmp(argv[i], "--dry-run") == 0)        cfg->dry_run = true;
-        else if(strcmp(argv[i], "-s") == 0 || strcmp(argv[i], "--single-audio") == 0)   cfg->single_audio = true;
-        else if(strcmp(argv[i], "-c") == 0 || strcmp(argv[i], "--copy") == 0)           cfg->copy = true;
-        else if(strcmp(argv[i], "-v") == 0 || strcmp(argv[i], "--video_codec") == 0)
-        {
-            if(parse_opt_values(argc, argv, &i, &cfg->video_codec) != 0) return -1;
-        }
-        else if(strcmp(argv[i], "-a") == 0 || strcmp(argv[i], "--audio_codec") == 0)
-        {
-            if(parse_opt_values(argc, argv, &i, &cfg->audio_codec) != 0) return -1;
-        }
-        else if(argv[i][0] == '-')
-        {
+        } else if (strcmp(argv[i], "-f") == 0 || strcmp(argv[i], "--force") == 0) {
+            cfg->force = true;
+        } else if (strcmp(argv[i], "-n") == 0 || strcmp(argv[i], "--dry-run") == 0) {
+            cfg->dry_run = true;
+        } else if (strcmp(argv[i], "-s") == 0 || strcmp(argv[i], "--single-audio") == 0) {
+            cfg->single_audio = true;
+        } else if (strcmp(argv[i], "-c") == 0 || strcmp(argv[i], "--copy") == 0) {
+            cfg->copy = true;
+        } else if (strcmp(argv[i], "-v") == 0 || strcmp(argv[i], "--video_codec") == 0) {
+            if (parse_opt_values(argc, argv, &i, &cfg->video_codec) != 0) {
+                return -1;
+            }
+        } else if (strcmp(argv[i], "-a") == 0 || strcmp(argv[i], "--audio_codec") == 0) {
+            if (parse_opt_values(argc, argv, &i, &cfg->audio_codec) != 0) {
+                return -1;
+            }
+        } else if (argv[i][0] == '-') {
             fprintf(stderr, "mconv: unknown option '%s'\n", argv[i]);
             fprintf(stderr, "Try 'mconv --help' for more information.\n");
             return -1;
-        }
-        else if(cfg->input_path == NULL)    cfg->input_path = argv[i];
-        else if(cfg->output_path == NULL)   cfg->output_path = argv[i];
-        else 
-        {
+        } else if (cfg->input_path == NULL) {
+            cfg->input_path = argv[i];
+        } else if (cfg->output_path == NULL) {
+            cfg->output_path = argv[i];
+        } else {
             fprintf(stderr, "mconv: unexpected extra argument '%s'\n", argv[i]);
             return -1;
         }
     }
 
-    if(cfg->input_path == NULL || cfg->output_path == NULL)
-    {
+    if (cfg->input_path == NULL || cfg->output_path == NULL) {
         fprintf(stderr, "mconv: missing input or output path\n");
         return -1;
     }
@@ -177,12 +170,11 @@ int parse_args(int argc, char **argv, Config *cfg)
  *
  * Returns 0 if the file opens for reading, or -1 on error
  */
-int check_input_file(const Config *cfg)
+static int check_input_file(const Config *cfg)
 {
     FILE *fp = fopen(cfg->input_path, "rb");
 
-    if(!fp)
-    {
+    if (!fp) {
         fprintf(stderr, "error: cannot open input '%s': %s\n", cfg->input_path, strerror(errno));
         return -1;
     }
@@ -202,7 +194,8 @@ int check_input_file(const Config *cfg)
  */
 static int push_arg(const char **argv, size_t max_argc, size_t *i, const char *arg)
 {
-    if(*i + 2 > max_argc) return -1;
+    if (*i + 2 > max_argc)
+        return -1;
 
     argv[*i] = arg;
     (*i)++;
@@ -221,38 +214,48 @@ static int build_ffmpeg_argv(const char **argv, size_t max_argc, const Config *c
 {
     size_t i = 0;
 
-    if(argv == NULL || cfg == NULL || max_argc < 2) return -1;
+    if (argv == NULL || cfg == NULL || max_argc < 2)
+        return -1;
 
-    if(push_arg(argv, max_argc, &i, "ffmpeg") != 0) return -1;
-    if(cfg->force && push_arg(argv, max_argc, &i, "-y") != 0) return -1;
-    if(push_arg(argv, max_argc, &i, "-i") != 0) return -1;
-    if(push_arg(argv, max_argc, &i, cfg->input_path) != 0) return -1;
-    if(!cfg->single_audio)
-    {
-        if(push_arg(argv, max_argc, &i, "-map") != 0) return -1;
-        if(push_arg(argv, max_argc, &i, "0:v?") != 0) return -1;
-        if(push_arg(argv, max_argc, &i, "-map") != 0) return -1;
-        if(push_arg(argv, max_argc, &i, "0:a?") != 0) return -1;
+    if (push_arg(argv, max_argc, &i, "ffmpeg") != 0)
+        return -1;
+    if (cfg->force && push_arg(argv, max_argc, &i, "-y") != 0)
+        return -1;
+    if (push_arg(argv, max_argc, &i, "-i") != 0)
+        return -1;
+    if (push_arg(argv, max_argc, &i, cfg->input_path) != 0)
+        return -1;
+    if (!cfg->single_audio) {
+        if (push_arg(argv, max_argc, &i, "-map") != 0)
+            return -1;
+        if (push_arg(argv, max_argc, &i, "0:v?") != 0)
+            return -1;
+        if (push_arg(argv, max_argc, &i, "-map") != 0)
+            return -1;
+        if (push_arg(argv, max_argc, &i, "0:a?") != 0)
+            return -1;
     }
-    if(cfg->copy)
-    {
-        if(push_arg(argv, max_argc, &i, "-c") != 0) return -1;
-        if(push_arg(argv, max_argc, &i, "copy") != 0) return -1;
-    }
-    else
-    {
-        if(cfg->video_codec != NULL)
-        {
-            if(push_arg(argv, max_argc, &i, "-c:v") != 0) return -1;
-            if(push_arg(argv, max_argc, &i, cfg->video_codec) != 0) return -1;
+    if (cfg->copy) {
+        if (push_arg(argv, max_argc, &i, "-c") != 0)
+            return -1;
+        if (push_arg(argv, max_argc, &i, "copy") != 0)
+            return -1;
+    } else {
+        if (cfg->video_codec != NULL) {
+            if (push_arg(argv, max_argc, &i, "-c:v") != 0)
+                return -1;
+            if (push_arg(argv, max_argc, &i, cfg->video_codec) != 0)
+                return -1;
         }
-        if(cfg->audio_codec != NULL)
-        {
-            if(push_arg(argv, max_argc, &i, "-c:a") != 0) return -1;
-            if(push_arg(argv, max_argc, &i, cfg->audio_codec) != 0) return -1;
+        if (cfg->audio_codec != NULL) {
+            if (push_arg(argv, max_argc, &i, "-c:a") != 0)
+                return -1;
+            if (push_arg(argv, max_argc, &i, cfg->audio_codec) != 0)
+                return -1;
         }
     }
-    if(push_arg(argv, max_argc, &i, cfg->output_path) != 0) return -1;
+    if (push_arg(argv, max_argc, &i, cfg->output_path) != 0)
+        return -1;
     argv[i] = NULL;
 
     return 0;
@@ -269,32 +272,29 @@ static int run_ffmpeg(const Config *cfg)
 {
     pid_t pid_son = fork();
 
-    if(pid_son == 0)
-    {
+    if (pid_son == 0) {
         const char *argv[14];
-        if(build_ffmpeg_argv(argv, sizeof(argv) / sizeof(argv[0]), cfg) != 0)
-        {
+        if (build_ffmpeg_argv(argv, sizeof(argv) / sizeof(argv[0]), cfg) != 0) {
             fprintf(stderr, "error: failed to build ffmpeg arguments\n");
             _exit(1);
         }
         execvp("ffmpeg", (char *const *)argv);
         perror("ffmpeg");
         _exit(127);
-    } 
-    else if(pid_son < 0)
-    {
+    } else if (pid_son < 0) {
         perror("fork");
         return 1;
     }
 
     int status = 0;
-    if(waitpid(pid_son, &status, 0) < 0)
-    {
+    if (waitpid(pid_son, &status, 0) < 0) {
         perror("waitpid");
         return 1;
     }
-    if(WIFEXITED(status)) return WEXITSTATUS(status);
-    else return 1;
+    if (WIFEXITED(status))
+        return WEXITSTATUS(status);
+    else
+        return 1;
 }
 
 /**
@@ -306,17 +306,14 @@ static int run_ffmpeg(const Config *cfg)
 static int print_dry_run(const Config *cfg)
 {
     const char *argv[14];
-    if(build_ffmpeg_argv(argv, sizeof(argv) / sizeof(argv[0]), cfg) != 0)
-    {
+    if (build_ffmpeg_argv(argv, sizeof(argv) / sizeof(argv[0]), cfg) != 0) {
         fprintf(stderr, "error: failed to build ffmpeg arguments\n");
         return 1;
     }
 
-    if(argv[0] != NULL)
-    {
+    if (argv[0] != NULL) {
         printf("%s", argv[0]);
-        for(int i = 1; argv[i] != NULL; i++)
-        {
+        for (int i = 1; argv[i] != NULL; i++) {
             putchar(' ');
             printf("%s", argv[i]);
         }
@@ -326,29 +323,26 @@ static int print_dry_run(const Config *cfg)
     return 0;
 }
 
-/** 
- * print_help - Print usage & help message
- *
- * returns 0 on success
- */
-static int print_help(void)
+int main(int argc, char **argv)
 {
-    printf(
-            "mconv - command-line wrapper around ffmpeg for media conversion.\n"
-            "\n"
-            "Usage:\n"
-            "mconv [options] <path_input> <path_output>\n"
-            "\n"
-            "Options:\n"
-            "  \033[1m-h, --help\033[0m\n     Show this help message and exit\n"
-            "  \033[1m-n, --dry-run\033[0m\n     Dry run (show command without running ffmpeg)\n"
-            "  \033[1m-f, --force\033[0m\n     Force overwrite if output exists\n"
-            "  \033[1m-s, --single-audio\033[0m\n     Keep only the first audio track (default: keep all)\n"
-            "  \033[1m-c, --copy\033[0m\n     Copy streams without re-encoding\n"
-            "\n"
-            "Examples:\n"
-            "   mconv song.mp3 song.wav\n"
-            "   mconv video.mp4 video.mkv\n"
-          );
-    return 0;
+    Config cfg = {0};
+
+    int status = parse_args(argc, argv, &cfg);
+
+    if (status == 0) {
+        if (check_input_file(&cfg))
+            return 1;
+        if (cfg.dry_run)
+            return print_dry_run(&cfg);
+        if (!cfg.force && access(cfg.output_path, F_OK) == 0) {
+            fprintf(stderr, "error: output '%s' already exists (use -f to overwrite it)\n",
+                    cfg.output_path);
+            return 1;
+        }
+        return run_ffmpeg(&cfg);
+    }
+    if (status == 1)
+        return 0;
+    
+    return 1;
 }
