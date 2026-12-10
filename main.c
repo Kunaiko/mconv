@@ -193,24 +193,26 @@ static int check_input_file(const Config *cfg)
  * @i: In/out current write index into @argv
  * @arg: Argument string pointer to append
  *
- * Returns 0 on success, or 1 if realloc is fails.
+ * Returns 0 on success, or -1 if realloc is fails.
  */
-static int push_arg(const char **argv, size_t *cap, size_t *i, const char *arg)
+static int push_arg(const char ***argv, size_t *cap, size_t *i, const char *arg)
 {
     if (*i + 2 > *cap) {
         size_t new_cap = *cap * 2;
-        const char **tmp = realloc(argv, new_cap * sizeof(*tmp));
+        const char **tmp = realloc(*argv, new_cap * sizeof(*tmp));
         if (tmp == NULL) {
             perror("realloc;");
-            free(argv);
-            return 1;
+            free(*argv);
+            *argv = NULL;
+            return -1;
         }
-        argv = tmp;
+        *argv = tmp;
         *cap = new_cap;
     }
 
-    argv[*i] = arg;
+    (*argv)[*i] = arg;
     (*i)++;
+    (*argv)[*i] = NULL;
     return 0;
 }
 
@@ -222,11 +224,11 @@ static int push_arg(const char **argv, size_t *cap, size_t *i, const char *arg)
  *
  * Returns 0 on success, or -1 if arguments are invalid or @argv is too small.
  */
-static int build_ffmpeg_argv(const char **argv, size_t *cap, const Config *cfg)
+static int build_ffmpeg_argv(const char ***argv, size_t *cap, const Config *cfg)
 {
     size_t i = 0;
 
-    if (argv == NULL || cfg == NULL || *cap < 2)
+    if (argv == NULL || *argv == NULL || cfg == NULL || *cap < 2)
         return -1;
 
     if (push_arg(argv, cap, &i, "ffmpeg") != 0)
@@ -268,7 +270,7 @@ static int build_ffmpeg_argv(const char **argv, size_t *cap, const Config *cfg)
     }
     if (push_arg(argv, cap, &i, cfg->output_path) != 0)
         return -1;
-    argv[i] = NULL;
+    (*argv)[i] = NULL;
 
     return 0;
 }
@@ -289,9 +291,9 @@ static int run_ffmpeg(const Config *cfg)
         const char **argv = malloc(cap * sizeof(*argv));
         if (argv == NULL) {
             perror("malloc");
-            return 1;
+            _exit(1);
         }
-        if (build_ffmpeg_argv(argv, &cap, cfg) != 0) {
+        if (build_ffmpeg_argv(&argv, &cap, cfg) != 0) {
             fprintf(stderr, "error: failed to build ffmpeg arguments\n");
             _exit(1);
         }
@@ -328,8 +330,9 @@ static int print_dry_run(const Config *cfg)
         perror("malloc");
         return 1;
     }
-    if (build_ffmpeg_argv(argv, &cap, cfg) != 0) {
+    if (build_ffmpeg_argv(&argv, &cap, cfg) != 0) {
         fprintf(stderr, "error: failed to build ffmpeg arguments\n");
+        free(argv);
         return 1;
     }
 
@@ -342,6 +345,7 @@ static int print_dry_run(const Config *cfg)
     }
     putchar('\n');
 
+    free(argv);
     return 0;
 }
 
