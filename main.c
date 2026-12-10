@@ -104,10 +104,13 @@ static int print_help(void)
            "  \033[1m-s, --single-audio\033[0m\n     Keep only the first audio track (default: "
            "keep all)\n"
            "  \033[1m-c, --copy\033[0m\n     Copy streams without re-encoding\n"
+           "  \033[1m-v, --video_codec\033[0m\n     Select video codec\n"
+           "  \033[1m-a, --audio_codec\033[0m\n     Select audio codec\n"
            "\n"
            "Examples:\n"
            "   mconv song.mp3 song.wav\n"
-           "   mconv video.mp4 video.mkv\n");
+           "   mconv video.mp4 video.mkv\n"
+           "   mconv -v av1_nvenc video.mp4 video.mkv\n");
     return 0;
 }
 
@@ -186,16 +189,25 @@ static int check_input_file(const Config *cfg)
 /**
  * push_arg - Append an argument to argv if room remains for it and trailing NULL
  * @argv: Argument array being populated
- * @max_argc: Total capacity of @argv in elements
+ * @cap: Total capacity of @argv in elements
  * @i: In/out current write index into @argv
  * @arg: Argument string pointer to append
  *
- * Returns 0 on success, or -1 if @argv lacks space for @arg plus NULL.
+ * Returns 0 on success, or 1 if realloc is fails.
  */
-static int push_arg(const char **argv, size_t max_argc, size_t *i, const char *arg)
+static int push_arg(const char **argv, size_t *cap, size_t *i, const char *arg)
 {
-    if (*i + 2 > max_argc)
-        return -1;
+    if (*i + 2 > *cap) {
+        size_t new_cap = *cap * 2;
+        const char **tmp = realloc(argv, new_cap * sizeof(*tmp));
+        if (tmp == NULL) {
+            perror("realloc;");
+            free(argv);
+            return 1;
+        }
+        argv = tmp;
+        *cap = new_cap;
+    }
 
     argv[*i] = arg;
     (*i)++;
@@ -205,56 +217,56 @@ static int push_arg(const char **argv, size_t max_argc, size_t *i, const char *a
 /**
  * build_ffmpeg_argv - Populate the NULL-terminated argument vector for ffmpeg
  * @argv: Output array of argument strings to fill
- * @max_argc: Maximum number of elements @argv can hold (including trailing NULL)
+ * @cap: Maximum number of elements @argv can hold (including trailing NULL)
  * @cfg: Configuration struct holding input/output paths and flags
  *
  * Returns 0 on success, or -1 if arguments are invalid or @argv is too small.
  */
-static int build_ffmpeg_argv(const char **argv, size_t max_argc, const Config *cfg)
+static int build_ffmpeg_argv(const char **argv, size_t *cap, const Config *cfg)
 {
     size_t i = 0;
 
-    if (argv == NULL || cfg == NULL || max_argc < 2)
+    if (argv == NULL || cfg == NULL || *cap < 2)
         return -1;
 
-    if (push_arg(argv, max_argc, &i, "ffmpeg") != 0)
+    if (push_arg(argv, cap, &i, "ffmpeg") != 0)
         return -1;
-    if (cfg->force && push_arg(argv, max_argc, &i, "-y") != 0)
+    if (cfg->force && push_arg(argv, cap, &i, "-y") != 0)
         return -1;
-    if (push_arg(argv, max_argc, &i, "-i") != 0)
+    if (push_arg(argv, cap, &i, "-i") != 0)
         return -1;
-    if (push_arg(argv, max_argc, &i, cfg->input_path) != 0)
+    if (push_arg(argv, cap, &i, cfg->input_path) != 0)
         return -1;
     if (!cfg->single_audio) {
-        if (push_arg(argv, max_argc, &i, "-map") != 0)
+        if (push_arg(argv, cap, &i, "-map") != 0)
             return -1;
-        if (push_arg(argv, max_argc, &i, "0:v?") != 0)
+        if (push_arg(argv, cap, &i, "0:v?") != 0)
             return -1;
-        if (push_arg(argv, max_argc, &i, "-map") != 0)
+        if (push_arg(argv, cap, &i, "-map") != 0)
             return -1;
-        if (push_arg(argv, max_argc, &i, "0:a?") != 0)
+        if (push_arg(argv, cap, &i, "0:a?") != 0)
             return -1;
     }
     if (cfg->copy) {
-        if (push_arg(argv, max_argc, &i, "-c") != 0)
+        if (push_arg(argv, cap, &i, "-c") != 0)
             return -1;
-        if (push_arg(argv, max_argc, &i, "copy") != 0)
+        if (push_arg(argv, cap, &i, "copy") != 0)
             return -1;
     } else {
         if (cfg->video_codec != NULL) {
-            if (push_arg(argv, max_argc, &i, "-c:v") != 0)
+            if (push_arg(argv, cap, &i, "-c:v") != 0)
                 return -1;
-            if (push_arg(argv, max_argc, &i, cfg->video_codec) != 0)
+            if (push_arg(argv, cap, &i, cfg->video_codec) != 0)
                 return -1;
         }
         if (cfg->audio_codec != NULL) {
-            if (push_arg(argv, max_argc, &i, "-c:a") != 0)
+            if (push_arg(argv, cap, &i, "-c:a") != 0)
                 return -1;
-            if (push_arg(argv, max_argc, &i, cfg->audio_codec) != 0)
+            if (push_arg(argv, cap, &i, cfg->audio_codec) != 0)
                 return -1;
         }
     }
-    if (push_arg(argv, max_argc, &i, cfg->output_path) != 0)
+    if (push_arg(argv, cap, &i, cfg->output_path) != 0)
         return -1;
     argv[i] = NULL;
 
@@ -273,8 +285,13 @@ static int run_ffmpeg(const Config *cfg)
     pid_t pid_son = fork();
 
     if (pid_son == 0) {
-        const char *argv[14];
-        if (build_ffmpeg_argv(argv, sizeof(argv) / sizeof(argv[0]), cfg) != 0) {
+        size_t cap = 2;
+        const char **argv = malloc(cap * sizeof(*argv));
+        if (argv == NULL) {
+            perror("malloc");
+            return 1;
+        }
+        if (build_ffmpeg_argv(argv, &cap, cfg) != 0) {
             fprintf(stderr, "error: failed to build ffmpeg arguments\n");
             _exit(1);
         }
@@ -305,8 +322,13 @@ static int run_ffmpeg(const Config *cfg)
  */
 static int print_dry_run(const Config *cfg)
 {
-    const char *argv[14];
-    if (build_ffmpeg_argv(argv, sizeof(argv) / sizeof(argv[0]), cfg) != 0) {
+    size_t cap = 2;
+    const char **argv = malloc(cap * sizeof(*argv));
+    if (argv == NULL) {
+        perror("malloc");
+        return 1;
+    }
+    if (build_ffmpeg_argv(argv, &cap, cfg) != 0) {
         fprintf(stderr, "error: failed to build ffmpeg arguments\n");
         return 1;
     }
@@ -343,6 +365,6 @@ int main(int argc, char **argv)
     }
     if (status == 1)
         return 0;
-    
+
     return 1;
 }
