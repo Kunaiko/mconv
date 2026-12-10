@@ -19,6 +19,7 @@
 #include <errno.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -150,6 +151,9 @@ static int parse_args(int argc, char **argv, Config *cfg)
             fprintf(stderr, "mconv: unknown option '%s'\n", argv[i]);
             fprintf(stderr, "Try 'mconv --help' for more information.\n");
             return -1;
+        } else if (argv[i][0] == '\0') {
+            fprintf(stderr, "mconv: empty path argument is not allowed\n");
+            return -1;
         } else if (cfg->input_path == NULL) {
             cfg->input_path = argv[i];
         } else if (cfg->output_path == NULL) {
@@ -193,15 +197,21 @@ static int check_input_file(const Config *cfg)
  * @i: In/out current write index into @argv
  * @arg: Argument string pointer to append
  *
- * Returns 0 on success, or -1 if realloc is fails.
+ * Returns 0 on success, or -1 on capacity overflow or if realloc fails.
  */
 static int push_arg(const char ***argv, size_t *cap, size_t *i, const char *arg)
 {
     if (*i + 2 > *cap) {
+        if (*cap > SIZE_MAX / 2) {
+            fprintf(stderr, "error: argument list capacity overflow\n");
+            free(*argv);
+            *argv = NULL;
+            return -1;
+        }
         size_t new_cap = *cap * 2;
         const char **tmp = realloc(*argv, new_cap * sizeof(*tmp));
         if (tmp == NULL) {
-            perror("realloc;");
+            perror("realloc");
             free(*argv);
             *argv = NULL;
             return -1;
@@ -213,6 +223,64 @@ static int push_arg(const char ***argv, size_t *cap, size_t *i, const char *arg)
     (*argv)[*i] = arg;
     (*i)++;
     (*argv)[*i] = NULL;
+    return 0;
+}
+
+/**
+ * append_codec_args - Append stream copy or video/audio codec flags to argv
+ * @argv: Pointer to the argument array being populated
+ * @cap: Total capacity of *@argv in elements
+ * @i: In/out current write index into *@argv
+ * @cfg: Configuration struct holding copy mode and codec settings
+ *
+ * Returns 0 on success, or -1 if appending an argument fails.
+ */
+static int append_codec_args(const char ***argv, size_t *cap, size_t *i, const Config *cfg)
+{
+    if (cfg->copy) {
+        if (push_arg(argv, cap, i, "-c") != 0)
+            return -1;
+        if (push_arg(argv, cap, i, "copy") != 0)
+            return -1;
+    } else {
+        if (cfg->video_codec != NULL) {
+            if (push_arg(argv, cap, i, "-c:v") != 0)
+                return -1;
+            if (push_arg(argv, cap, i, cfg->video_codec) != 0)
+                return -1;
+        }
+        if (cfg->audio_codec != NULL) {
+            if (push_arg(argv, cap, i, "-c:a") != 0)
+                return -1;
+            if (push_arg(argv, cap, i, cfg->audio_codec) != 0)
+                return -1;
+        }
+    }
+    return 0;
+}
+
+/**
+ * append_stream_mapping - Append optional video and audio stream map flags
+ * @argv: Pointer to the argument array being populated
+ * @cap: Total capacity of *@argv in elements
+ * @i: In/out current write index into *@argv
+ * @cfg: Configuration struct holding conversion options
+ *
+ * Returns 0 on success, or -1 if appending an argument fails.
+ */
+static int append_stream_mapping(const char ***argv, size_t *cap, size_t *i, const Config *cfg)
+{
+    if (!cfg->single_audio) {
+        if (push_arg(argv, cap, i, "-map") != 0)
+            return -1;
+        if (push_arg(argv, cap, i, "0:v?") != 0)
+            return -1;
+        if (push_arg(argv, cap, i, "-map") != 0)
+            return -1;
+        if (push_arg(argv, cap, i, "0:a?") != 0)
+            return -1;
+        return 0;
+    }
     return 0;
 }
 
@@ -239,35 +307,10 @@ static int build_ffmpeg_argv(const char ***argv, size_t *cap, const Config *cfg)
         return -1;
     if (push_arg(argv, cap, &i, cfg->input_path) != 0)
         return -1;
-    if (!cfg->single_audio) {
-        if (push_arg(argv, cap, &i, "-map") != 0)
-            return -1;
-        if (push_arg(argv, cap, &i, "0:v?") != 0)
-            return -1;
-        if (push_arg(argv, cap, &i, "-map") != 0)
-            return -1;
-        if (push_arg(argv, cap, &i, "0:a?") != 0)
-            return -1;
-    }
-    if (cfg->copy) {
-        if (push_arg(argv, cap, &i, "-c") != 0)
-            return -1;
-        if (push_arg(argv, cap, &i, "copy") != 0)
-            return -1;
-    } else {
-        if (cfg->video_codec != NULL) {
-            if (push_arg(argv, cap, &i, "-c:v") != 0)
-                return -1;
-            if (push_arg(argv, cap, &i, cfg->video_codec) != 0)
-                return -1;
-        }
-        if (cfg->audio_codec != NULL) {
-            if (push_arg(argv, cap, &i, "-c:a") != 0)
-                return -1;
-            if (push_arg(argv, cap, &i, cfg->audio_codec) != 0)
-                return -1;
-        }
-    }
+    if (append_stream_mapping(argv, cap, &i, cfg) != 0)
+        return -1;
+    if (append_codec_args(argv, cap, &i, cfg) != 0)
+        return -1;
     if (push_arg(argv, cap, &i, cfg->output_path) != 0)
         return -1;
     (*argv)[i] = NULL;
@@ -320,7 +363,7 @@ static int run_ffmpeg(const Config *cfg)
  * print_dry_run - Print command to ffmpeg
  * @cfg: Configuration struct holding input/output paths and flags
  *
- * returns 0 on success
+ * Returns 0 on success or 1 on allocation or argument building error.
  */
 static int print_dry_run(const Config *cfg)
 {
